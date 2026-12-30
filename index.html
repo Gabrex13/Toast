@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toast</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0e081c}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+</style>
+</head>
+<body>
+<canvas aria-label="Toast"></canvas>
+<script>
+const WORD = new URLSearchParams(location.search).get('testo') || 'Toast';
+const GLYPHS = [...'toast토스트ㅌㅅㅡトース吐司'];
+const PHRASES = ['나는 관대하다','여기는 어디? 나는 누구','오늘도 할 일이 없다','애매하긴해','당근을 흔들어주세요','세상의 모든 속박을 벗어던지고','나에게 휴먼 맡기십시오','시킬래 말래','야근중이라면','안돼! 아...안돼!'];
+const FONT = '"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+const HUES = 48;
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mouse = {x:-1e4, y:-1e4};
+let W, H, dpr, size, dots = [], rain = [], sprites = [], last = 0;
+canvas.setAttribute('aria-label', WORD);
+document.title = WORD;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.random() * a.length | 0];
+
+function offscreen(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(w * dpr);
+  c.height = Math.ceil(h * dpr);
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  return [c, g];
+}
+
+function buildSprites() {
+  sprites = GLYPHS.map(ch => Array.from({length: HUES}, (_, i) => {
+    const [c, g] = offscreen(size * 1.4, size * 1.4);
+    g.font = `900 ${size}px ${FONT}`;
+    g.fillStyle = `hsl(${i * 360 / HUES} 85% 70%)`;
+    g.fillText(ch, size * .7, size * .7);
+    return c;
+  }));
+}
+
+function buildDots() {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d', {willReadFrequently: true});
+  const face = s => `900 ${s}px "Noto Sans","Segoe UI",Arial,sans-serif`;
+  g.font = face(100);
+  const fs = Math.min(W * .84 / g.measureText(WORD).width * 100, H * .72);
+  g.font = face(fs);
+  const m = g.measureText(WORD);
+  const tw = m.width;
+  g.textAlign = 'center';
+  g.fillText(WORD, W / 2, (H + m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+  const data = g.getImageData(0, 0, W, H).data;
+  const step = Math.max(4, fs / 50);
+  size = step * 1.12;
+  dots = [];
+  for (let y = step / 2; y < H; y += step) {
+    for (let x = step / 2; x < W; x += step) {
+      if (data[((y | 0) * W + (x | 0)) * 4 + 3] > 128) {
+        dots.push({hx: x, hy: y, x: rand(0, W), y: rand(0, H), vx: 0, vy: 0,
+                   g: Math.random() * GLYPHS.length | 0, u: (x - (W - tw) / 2) / tw});
+      }
+    }
+  }
+}
+
+function column(anywhere) {
+  const fs = rand(9, 13);
+  const chars = [...pick(PHRASES)];
+  const lh = fs * 1.15, h = chars.length * lh;
+  const [img, g] = offscreen(fs * 2, h);
+  g.font = `${fs}px ${FONT}`;
+  g.fillStyle = '#e8e0ff';
+  chars.forEach((ch, i) => g.fillText(ch, fs, i * lh + lh / 2));
+  return {img, w: fs * 2, h, x: rand(0, W), y: anywhere ? rand(-h, H) : -h - rand(0, H * .3),
+          v: rand(20, 75), a: Math.random() < .12 ? rand(.6, .9) : rand(.12, .38)};
+}
+
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  buildDots();
+  buildSprites();
+  rain = Array.from({length: Math.round(W / 11)}, () => column(true));
+  if (still) dots.forEach(d => { d.x = d.hx; d.y = d.hy; });
+}
+
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .05);
+  last = now;
+  const k = dt * 60;
+  ctx.fillStyle = '#0e081c';
+  ctx.fillRect(0, 0, W, H);
+
+  rain.forEach((r, i) => {
+    if (!still) r.y += r.v * dt;
+    if (r.y > H) rain[i] = r = column(false);
+    ctx.globalAlpha = r.a;
+    ctx.drawImage(r.img, r.x, r.y, r.w, r.h);
+  });
+  ctx.globalAlpha = 1;
+
+  const radius = Math.max(55, W * .06);
+  const shift = still ? 0 : now / 1000 * 140;
+  const box = size * 1.4;
+  for (const d of dots) {
+    const dx = d.x - mouse.x, dy = d.y - mouse.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < radius && dist > 0) {
+      const f = (1 - dist / radius) * 3 * k;
+      d.vx += dx / dist * f + rand(-.5, .5);
+      d.vy += dy / dist * f + rand(-.5, .5);
+    }
+    d.vx += (d.hx - d.x) * .02 * k;
+    d.vy += (d.hy - d.y) * .02 * k;
+    const damp = Math.pow(.86, k);
+    d.vx *= damp; d.vy *= damp;
+    d.x += d.vx * k; d.y += d.vy * k;
+    const hue = ((d.u * 260 + shift) % 360 + 360) % 360;
+    ctx.drawImage(sprites[d.g][hue / 360 * HUES | 0], d.x - box / 2, d.y - box / 2, box, box);
+  }
+  requestAnimationFrame(frame);
+}
+
+const move = e => { mouse.x = e.clientX; mouse.y = e.clientY; };
+const leave = () => { mouse.x = mouse.y = -1e4; };
+addEventListener('pointermove', move);
+addEventListener('pointerdown', move);
+addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); });
+addEventListener('pointercancel', leave);
+document.addEventListener('pointerleave', leave);
+addEventListener('resize', resize);
+document.fonts.ready.then(() => { resize(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
